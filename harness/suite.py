@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from harness import duty_table, dual_slot, synth_parse, wave_parse
+from harness import comp_policy, duty_table, dual_slot, synth_parse, wave_parse
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "data" / "runs"
@@ -108,16 +108,54 @@ def period_view() -> dict:
     }
 
 
+def _eq_log_banner() -> str:
+    p = RUNS / "eq.log"
+    if not p.exists():
+        return ""
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("TB_PASS eq"):
+            return line.strip()
+    return ""
+
+
+def _duty_consistency() -> tuple[bool, list[str]]:
+    """占空对照页与高低边沿实测在相等拍上必须认同一套计入规则。"""
+    view = comp_policy.rule_view()
+    banner = _eq_log_banner()
+    lines = [
+        f"当前口径：{view['label']}（{view['rule']}）",
+        f"相等临界拍高侧电平={view['eq_tick_level']}，本圈高拍集合{view['high_set_contains_eq']}",
+    ]
+    if not banner:
+        return False, lines + ["相等拍专项尚未跑出通过横幅"]
+    expect_token = (
+        "equality_tick=high_in_set" if view["eq_in_high"] else "equality_tick=low_excluded"
+    )
+    if expect_token not in banner:
+        return False, lines + [f"边沿页实测横幅与口径对不上：{banner}"]
+    return True, lines + [f"边沿页实测一致：{banner}"]
+
+
 def run_duty() -> dict:
     ok, log = _run("run_duty.sh")
+    consistent, rule_lines = _duty_consistency()
+    ok = ok and consistent
     return {
         "title": "占空对照",
-        "summary": "占空夹具已跑通" if ok else "占空对照未过",
-        "lines": _clean_lines(
+        "summary": "占空夹具与相等拍口径已对齐" if ok else "占空对照未过或相等拍口径对不上",
+        "lines": rule_lines
+        + _clean_lines(
             log,
             ["高电平拍数已与设定对上"] if ok else ["占空高拍数未对上设定"],
         ),
-        "table": {"headers": ["设定", "说明"], "rows": duty_table.duty_rows()},
+        "table": {
+            "headers": ["设定", "说明"],
+            "rows": duty_table.duty_rows()
+            + [
+                ["相等拍口径", comp_policy.rule_view()["label"]],
+                ["相等拍归属", comp_policy.rule_view()["high_set_contains_eq"]],
+            ],
+        },
         "ok": ok,
     }
 
@@ -237,13 +275,19 @@ def run_synth() -> dict:
 def run_suite() -> dict:
     ok_c, _log_c = _run("run_conj.sh")
     ok_h, _log_h = _run("run_hooks.sh")
-    ok = ok_c and ok_h
+    ok_eq, eq_lines = _duty_consistency()
+    ok = ok_c and ok_h and ok_eq
     return {
         "title": "终局并读",
-        "summary": "仿真与综合合取已过，钩子激励已核" if ok else "终局并读未齐",
+        "summary": (
+            "仿真与综合合取已过，钩子激励已核，相等拍口径已锚定"
+            if ok
+            else "终局并读未齐"
+        ),
         "lines": [
             "波形与综合合取已齐" if ok_c else "波形与综合合取未齐",
             "中途与旁路钩子已核" if ok_h else "中途与旁路钩子未核",
+            *(eq_lines if ok_eq else ["相等拍计入规则未与边沿页对齐", *eq_lines]),
             wave_parse.sim_banner(),
         ],
         "table": {
@@ -251,11 +295,60 @@ def run_suite() -> dict:
             "rows": [
                 ["波形与综合合取", "通过" if ok_c else "失败"],
                 ["中途与旁路钩子", "通过" if ok_h else "失败"],
+                ["相等拍计入规则", "通过" if ok_eq else "失败"],
                 ["波形条幅", wave_parse.sim_banner()],
             ],
         },
         "ok": ok,
     }
+
+
+def comp_rule_view() -> dict:
+    view = comp_policy.rule_view()
+    banner = _eq_log_banner()
+    consistent = bool(banner) and (
+        ("equality_tick=high_in_set" in banner)
+        if view["eq_in_high"]
+        else ("equality_tick=low_excluded" in banner)
+    )
+    return {
+        "title": "相等拍口径",
+        "summary": f"当前为{view['label']}，冷启动后仍锚定此规则",
+        "lines": [
+            f"口径代号：{view['rule']}",
+            f"计数==占空那一拍高侧电平：{view['eq_tick_level']}",
+            f"本圈高拍集合：{view['high_set_contains_eq']}",
+            "边沿页实测与口径一致" if consistent else "边沿页实测尚未与口径对齐，请先跑占空对照",
+        ],
+        "table": {
+            "headers": ["口径", "相等拍电平", "高拍集合"],
+            "rows": [
+                ["comp_strict 严格小于才高", "低", "不含相等拍"],
+                ["comp_loose 等于仍算高", "高", "纳入相等拍"],
+            ],
+        },
+        "ok": consistent,
+    }
+
+
+def comp_rule_set(rule: str) -> dict:
+    saved = comp_policy.write_rule(rule)
+    view = comp_policy.rule_view(saved)
+    return {
+        "title": "相等拍口径",
+        "summary": f"已切换为{view['label']}并落盘，冷启动后保持",
+        "lines": [
+            f"口径代号：{view['rule']}",
+            f"计数==占空那一拍高侧电平：{view['eq_tick_level']}",
+            f"本圈高拍集合：{view['high_set_contains_eq']}",
+            "请重跑占空对照与终局并读，让仿真与综合按新口径出账",
+        ],
+        "ok": True,
+    }
+
+
+def comp_rule_flip() -> dict:
+    return comp_rule_set(comp_policy.flip_rule())
 
 
 def guide_view() -> dict:

@@ -1,0 +1,13 @@
+# 仿真/综合产物：data/runs 只保留 .gitkeep
+data/runs/*
+!data/runs/.gitkeep
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 前端构建产物与依赖
+frontend/node_modules/
+frontend/dist/
+
+# 本地工具链（用户态解包的 deb 与 venv，不属于仓库）

@@ -16,6 +16,7 @@ const NAV = [
   ["/", "脉册开场"],
   ["/period", "周期刻度"],
   ["/duty", "占空对照"],
+  ["/comp", "相等拍口径"],
   ["/edges", "高低边沿"],
   ["/dead", "死区空隙"],
   ["/mid", "中途改册"],
@@ -125,6 +126,45 @@ function Page({ title, path, method = "GET", runLabel }) {
   );
 }
 
+function CompRulePage() {
+  const { data, err, busy, load } = useUi("/api/comp_rule", "GET");
+  const [actionErr, setActionErr] = useState("");
+  const act = useCallback(
+    async (path) => {
+      setActionErr("");
+      try {
+        await api(path, { method: "POST", body: "{}" });
+        await load();
+      } catch (e) {
+        setActionErr(String(e.message || e));
+      }
+    },
+    [load]
+  );
+  return (
+    <Panel
+      title="相等拍口径"
+      data={data}
+      err={err || actionErr}
+      busy={busy}
+      onRefresh={load}
+      extra={
+        <>
+          <button type="button" disabled={busy} onClick={() => act("/api/comp_rule/comp_strict")}>
+            严格小于才高
+          </button>
+          <button type="button" disabled={busy} onClick={() => act("/api/comp_rule/comp_loose")}>
+            等于仍算高
+          </button>
+          <button type="button" disabled={busy} onClick={() => act("/api/comp_rule_flip")}>
+            调换到对面
+          </button>
+        </>
+      }
+    />
+  );
+}
+
 export default function App() {
   return (
     <div className="shell">
@@ -142,6 +182,7 @@ export default function App() {
             <Route path="/" element={<Page title="脉册开场" path="/api/catalog" />} />
             <Route path="/period" element={<Page title="周期刻度" path="/api/period" />} />
             <Route path="/duty" element={<Page title="占空对照" path="/api/duty" method="POST" runLabel="跑占空" />} />
+            <Route path="/comp" element={<CompRulePage />} />
             <Route path="/edges" element={<Page title="高低边沿" path="/api/edges" />} />
             <Route path="/dead" element={<Page title="死区空隙" path="/api/dead" method="POST" runLabel="跑死区" />} />
             <Route path="/mid" element={<Page title="中途改册" path="/api/mid" method="POST" runLabel="跑改册" />} />

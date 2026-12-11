@@ -60,6 +60,21 @@ def api_duty():
     return ui_only(suite.run_duty())
 
 
+@app.get("/api/comp_rule")
+def api_comp_rule():
+    return ui_only(suite.comp_rule_view())
+
+
+@app.post("/api/comp_rule/{rule}")
+def api_comp_rule_set(rule: str):
+    return ui_only(suite.comp_rule_set(rule))
+
+
+@app.post("/api/comp_rule_flip")
+def api_comp_rule_flip():
+    return ui_only(suite.comp_rule_flip())
+
+
 @app.get("/api/edges")
 def api_edges():
     return ui_only(suite.edges_view())
